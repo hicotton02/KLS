@@ -109,7 +109,7 @@ class MissouriApiClient:
         )
 
     def _fetch_house_year_bills(self, year: int) -> list[dict[str, Any]]:
-        response = self._get(self.house_client, "/billlist.aspx")
+        response = self._get(self.house_client, "/billlist.aspx", params={"year": str(year), "code": "R"})
         response.raise_for_status()
         soup = BeautifulSoup(response.text, "html.parser")
 

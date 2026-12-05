@@ -8,6 +8,37 @@ from app.missouri_api import MissouriApiClient
 from app.settings import get_settings
 
 
+def test_house_listing_requests_year_and_regular_session_after_rollover():
+    api = MissouriApiClient(get_settings())
+    api.house_client.close()
+    def handler(request):
+        assert dict(request.url.params) == {'year': '2026', 'code': 'R'}
+        return httpx.Response(200, text='''<table id="reportgrid">
+          <tr class="reportbillinfo"><td><a href="Bill.aspx?bill=HB1607&amp;year=2026&amp;code=R">HB1607</a></td></tr>
+        </table>''')
+    api.house_client = httpx.Client(base_url=api.settings.missouri_house_base, transport=httpx.MockTransport(handler))
+    try:
+        rows = api._fetch_house_year_bills(2026)
+        assert [r['billNum'] for r in rows] == ['HB1607']
+        assert 'year=2026' in rows[0]['detailPath']
+    finally:
+        api.close()
+
+
+def test_house_listing_still_rejects_wrong_year_after_explicit_request():
+    api = MissouriApiClient(get_settings())
+    api.house_client.close()
+    api.house_client = httpx.Client(base_url=api.settings.missouri_house_base,
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, text='''<table id="reportgrid">
+          <tr class="reportbillinfo"><td><a href="Bill.aspx?bill=HB1&amp;year=2027&amp;code=R">HB1</a></td></tr>
+        </table>''')))
+    try:
+        with pytest.raises(ValueError, match='requested year 2026'):
+            api._fetch_house_year_bills(2026)
+    finally:
+        api.close()
+
+
 def test_missouri_requests_use_shared_retry_policy(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, object] = {}
     expected = httpx.Response(200, request=httpx.Request("GET", "https://example.test"))
