@@ -42,6 +42,7 @@ def test_fetch_year_bills_filters_selected_year_and_sessions() -> None:
     """
 
     def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/bills/94/"
         return httpx.Response(200, text=listing_html, request=request)
 
     api.client = httpx.Client(
@@ -57,6 +58,29 @@ def test_fetch_year_bills_filters_selected_year_and_sessions() -> None:
 
     assert [item["billNum"] for item in items] == ["HF5022", "SF1109", "HF6001"]
     assert [item["specialSessionValue"] for item in items] == [0, 0, 1]
+
+
+def test_fetch_year_bills_rejects_an_empty_year_in_the_session_index() -> None:
+    settings = get_settings()
+    api = MinnesotaApiClient(settings)
+    api.client.close()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/bills/93/"
+        return httpx.Response(200, text="""
+            <table class="table-hover"><tr>
+              <td>2023 Regular</td>
+              <td><a href="/bills/93/2023/0/HF/1/">HF1</a></td>
+              <td></td><td>23-00001</td>
+            </tr></table>
+        """)
+
+    api.client = httpx.Client(base_url=settings.minnesota_site_base, transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(ValueError, match="Minnesota Legislature 93 lists no bills for 2024"):
+            api.fetch_year_bills(2024)
+    finally:
+        api.close()
 
 
 def test_fetch_bill_detail_and_text_extract_bill_content() -> None:

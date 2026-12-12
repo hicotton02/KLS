@@ -1,0 +1,3 @@
+FROM registry.skazproconsulting.com/keeping-law-simple/web:20261205-mo-scope1@sha256:31e302d484a6cad1fe545cd612af964635163525dbfb637a2848c6a6bcce56c4
+
+COPY app/minnesota_api.py /app/app/minnesota_api.py

@@ -78,7 +78,9 @@ class MinnesotaApiClient:
         self.client.close()
 
     def fetch_year_bills(self, year: int) -> list[dict[str, Any]]:
-        response = get_source_with_retries(self.client, "/bills/", params={"year": str(year)})
+        # The default index rolls over before January. Select the biennium explicitly.
+        legislature = 94 + (year - 2025) // 2
+        response = get_source_with_retries(self.client, f"/bills/{legislature}/")
         response.raise_for_status()
         soup = BeautifulSoup(response.text, "html.parser")
 
@@ -124,6 +126,9 @@ class MinnesotaApiClient:
                         "detailPath": absolute_url(self.settings.minnesota_site_base, link.get("href")),
                     }
                 )
+
+        if not items:
+            raise ValueError(f"Minnesota Legislature {legislature} lists no bills for {year}")
 
         return sorted(
             items,
