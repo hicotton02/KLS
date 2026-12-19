@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import httpx
+import pytest
 
 from app.settings import get_settings
 from app.southcarolina_api import SouthCarolinaApiClient
@@ -61,6 +62,26 @@ def test_fetch_year_bills_collects_house_and_senate_introductions() -> None:
     assert items[0]["catchTitle"] == "A HOUSE RESOLUTION TO HONOR SOMETHING."
     assert items[1]["sponsor"] == "Senators Alexander and Rice"
     assert items[0]["detailPath"] == "https://www.scstatehouse.gov/sess126_2025-2026/bills/4563.htm"
+
+
+def test_fetch_year_bills_rejects_index_after_session_rollover() -> None:
+    settings = get_settings()
+    api = SouthCarolinaApiClient(settings)
+    api.close()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path in ("/sessphp/hintros.php", "/sessphp/sintros.php")
+        return httpx.Response(200, text='''
+            <h2>2027 Introductions</h2>
+            <a href="/sess127_2027-2028/hintro27/20270112.htm">January 12</a>
+        ''')
+
+    api.client = httpx.Client(base_url=settings.south_carolina_site_base, transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(ValueError, match="returned no bill records for 2026"):
+            api.fetch_year_bills(2026)
+    finally:
+        api.close()
 
 
 def test_fetch_bill_detail_reads_status_cover_sheet() -> None:

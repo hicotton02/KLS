@@ -1,0 +1,3 @@
+FROM registry.skazproconsulting.com/keeping-law-simple/web:20261219-sc-empty1@sha256:39bc93346d07f1ce2a350b31e84a78f703ca0eff1ae7e0dc6a0d74a49a7c8128
+
+COPY app/newhampshire_api.py /app/app/newhampshire_api.py

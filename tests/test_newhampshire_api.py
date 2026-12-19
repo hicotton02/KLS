@@ -64,6 +64,46 @@ def test_fetch_year_bills_parses_results_page() -> None:
     assert items[0]["detailPath"].endswith("lsr=3064&sy=2026&txtsessionyear=2026&sortoption=")
 
 
+@pytest.mark.parametrize(("session", "count", "error"), [
+    (2026, 1, None),
+    (2025, 1, "wrong-session"),
+    (2026, 2, "count does not match"),
+])
+def test_fetch_year_bills_parses_card_layout_and_checks_scope(session, count, error) -> None:
+    settings = get_settings()
+    api = NewHampshireApiClient(settings)
+    api.close()
+    source = f"""
+      <title>{count} bills found - Bill Status Search Results</title>
+      <article class="bill">
+        <div class="bill-ident"><h3>HB1356-FN</h3><p class="session-year">Session Year {session}</p>
+          <a href="bill_status.aspx?lsr=3064&amp;sy=2026">Bill Status</a>
+          <a href="billText.aspx?sy=2026&amp;id=30642026&amp;txtFormat=html">HTML</a>
+        </div>
+        <div class="bill-detail"><p><strong>Title:</strong> relative to a fiscal note.</p><dl>
+          <dt>G-Status:</dt><dd>SENATE</dd><dt>House Status:</dt><dd>PASSED/ADOPTED</dd>
+          <dt>Next/Last Comm:</dt><dd>Senate Judiciary</dd>
+        </dl></div>
+      </article>
+    """
+    api.client = httpx.Client(base_url=settings.new_hampshire_site_base, transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, text=source),
+    ))
+    try:
+        if error:
+            with pytest.raises(ValueError, match=error):
+                api.fetch_year_bills(2026)
+        else:
+            [item] = api.fetch_year_bills(2026)
+            assert item["billNum"] == "HB1356"
+            assert item["catchTitle"] == "relative to a fiscal note."
+            assert item["billStatus"] == "SENATE"
+            assert item["lastAction"] == "PASSED/ADOPTED"
+            assert item["currentVersionPath"].endswith("id=30642026&txtFormat=html")
+    finally:
+        api.close()
+
+
 def test_fetch_year_bills_rejects_an_empty_success_page() -> None:
     settings = get_settings()
     api = NewHampshireApiClient(settings)

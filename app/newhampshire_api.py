@@ -95,22 +95,44 @@ class NewHampshireApiClient:
         soup = BeautifulSoup(response.text, "html.parser")
 
         items_by_bill: dict[str, dict[str, Any]] = {}
+        has_cards = soup.select_one("article.bill") is not None
         for status_link in soup.find_all("a", href=re.compile(r"bill_status\.aspx\?", re.IGNORECASE)):
-            left_cell = status_link.find_parent("td")
-            if left_cell is None:
-                continue
-            right_cell = left_cell.find_next_sibling("td")
-            if right_cell is None:
-                continue
+            if has_cards:
+                card = status_link.find_parent("article", class_="bill")
+                if card is None:
+                    continue
+                left_cell = card.select_one(".bill-ident")
+                right_cell = card.select_one(".bill-detail")
+                heading = left_cell.find("h3") if left_cell is not None else None
+                session = left_cell.select_one(".session-year") if left_cell is not None else None
+                if (left_cell is None or right_cell is None or heading is None or session is None
+                        or session.get_text(" ", strip=True) != f"Session Year {year}"):
+                    raise ValueError(f"New Hampshire bill card has incomplete or wrong-session metadata for {year}")
+                raw_bill = clean_text(heading.get_text(" ", strip=True))
+                title_node = right_cell.find("p", recursive=False)
+                title = self._label_value(title_node.get_text(" ", strip=True), "Title") if title_node else ""
+                status_map = {}
+                for term in right_cell.select("dl dt"):
+                    value = term.find_next_sibling()
+                    if value is not None and value.name == "dd":
+                        status_map[clean_text(term.get_text(" ", strip=True)).rstrip(":")] = clean_text(
+                            value.get_text(" ", strip=True)
+                        )
+            else:
+                left_cell = status_link.find_parent("td")
+                right_cell = left_cell.find_next_sibling("td") if left_cell is not None else None
+                if left_cell is None or right_cell is None:
+                    continue
+                heading = left_cell.find("big") or status_link
+                raw_bill = clean_text(heading.get_text(" ", strip=True))
+                title = self._result_title(right_cell)
+                status_map = self._result_status_map(right_cell)
 
-            big_tag = left_cell.find("big")
-            raw_bill = clean_text(big_tag.get_text(" ", strip=True) if big_tag is not None else status_link.get_text(" ", strip=True))
             bill_num = normalize_new_hampshire_bill_number(raw_bill)
             if not bill_num or bill_num in items_by_bill:
                 continue
 
-            title = self._result_title(right_cell) or bill_num
-            status_map = self._result_status_map(right_cell)
+            title = title or bill_num
             detail_path = absolute_url(str(response.url), status_link.get("href")) or ""
             docket_path = absolute_url(str(response.url), self._find_link(left_cell, "bill_docket.aspx"))
             current_version_path = absolute_url(str(response.url), self._find_bill_text_link(left_cell, "html"))
@@ -153,10 +175,15 @@ class NewHampshireApiClient:
                         hearing_value,
                         current_version_path or pdf_path or "",
                     )
-                    if clean_text(str(part))
+                    if part
                 ),
             }
 
+        if has_cards:
+            page_title = soup.title.get_text(" ", strip=True) if soup.title else ""
+            count = re.match(r"^([\d,]+) bills? found\b", page_title, re.IGNORECASE)
+            if count is None or len(items_by_bill) != int(count.group(1).replace(",", "")):
+                raise ValueError(f"New Hampshire reported bill count does not match parsed records for {year}")
         if not items_by_bill:
             items_by_bill = self._fetch_current_search_bills(year)
         if not items_by_bill:

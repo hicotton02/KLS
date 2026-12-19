@@ -120,6 +120,8 @@ class SouthCarolinaApiClient:
                         }
                     )
 
+        if not items:
+            raise ValueError(f"South Carolina introduction indexes returned no bill records for {year}")
         return sorted(items, key=lambda item: _sort_bill_key(str(item["billNum"])))
 
     def fetch_bill_detail(self, detail_path: str, item: dict[str, Any] | None = None) -> dict[str, Any]:

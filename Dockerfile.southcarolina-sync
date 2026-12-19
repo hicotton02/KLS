@@ -1,0 +1,3 @@
+FROM registry.skazproconsulting.com/keeping-law-simple/web:20261212-mn-scope1@sha256:fc658495319b233deaa1bc0fcc2997e06aa0d57670c5bb2e4d7ceb0699d035ba
+
+COPY app/southcarolina_api.py /app/app/southcarolina_api.py
