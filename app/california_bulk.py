@@ -5,9 +5,12 @@ import csv
 from datetime import datetime
 import io
 import re
+from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 from remotezip import RemoteZip
+
+from app.california_sessions import california_feed_year
 
 BASE = 'https://downloads.leginfo.legislature.ca.gov'
 BILL_FIELDS = ('bill_id','session_year','session_num','measure_type','measure_num','measure_state',
@@ -38,7 +41,7 @@ def table_rows(archive, name: str, fields: tuple[str, ...]) -> list[dict]:
 
 def archive_url(client, year: int) -> str:
     start = year if year % 2 else year - 1
-    current = datetime.now().year
+    current = california_feed_year(datetime.now().astimezone(ZoneInfo('America/Los_Angeles')).date())
     if start != (current if current % 2 else current - 1):
         return f'{BASE}/pubinfo_{start}.zip'
     response = client.get(BASE + '/')

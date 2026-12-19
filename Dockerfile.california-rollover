@@ -1,0 +1,3 @@
+FROM registry.skazproconsulting.com/keeping-law-simple/web:20261219-closed-feeds-a@sha256:e7c79cab3d0792ed2701cb028d91248d68a827f5e5254ba44cd4ed1aa3804ccd
+
+COPY app/california_bulk.py app/california_sessions.py app/delaware_api.py app/settings.py app/sync_service.py /app/app/

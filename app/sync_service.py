@@ -2904,6 +2904,8 @@ def _sync_detail_path_state(
             log(f"Fetching {state_code.upper()} bill list for {year}")
             progress.note_year(year)
             bills = api.fetch_year_bills(year)
+            if state_code == "ca":
+                _guard_california_archive_dates(year, bills, existing_index)
             progress.note_scope_totals(year, source_total=len(bills), stored_total=count_bills_for_year(state_code, year))
             for item in bills:
                 if limit is not None and processed >= limit:
@@ -3088,6 +3090,16 @@ def sync_arkansas(
         skip_interpretation=skip_interpretation,
         logger=logger,
     )
+
+
+def _guard_california_archive_dates(year: int, bills: list[dict], existing_index: dict) -> None:
+    for bill in bills:
+        if not bill.get("sourceArchive"):
+            continue
+        key = (year, normalize_special_session(bill.get("specialSessionValue")), bill["billNum"])
+        stored_date = str(existing_index.get(key, {}).get("last_action_date") or "")
+        if stored_date and str(bill.get("lastActionDate") or "") < stored_date:
+            raise ValueError(f"California archive is older than the stored action on {bill['billNum']}")
 
 
 def sync_california(

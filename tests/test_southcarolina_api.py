@@ -70,6 +70,8 @@ def test_fetch_year_bills_rejects_index_after_session_rollover() -> None:
     api.close()
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/digest/digest_final_2026.pdf":
+            return httpx.Response(404)
         assert request.url.path in ("/sessphp/hintros.php", "/sessphp/sintros.php")
         return httpx.Response(200, text='''
             <h2>2027 Introductions</h2>
@@ -82,6 +84,37 @@ def test_fetch_year_bills_rejects_index_after_session_rollover() -> None:
             api.fetch_year_bills(2026)
     finally:
         api.close()
+
+
+def test_final_digest_keeps_carryover_introductions_and_excludes_other_years() -> None:
+    api = SouthCarolinaApiClient(get_settings())
+    text = """
+SENATE - Session 126 (2025-2026)
+S 0126 (Rat # 0011, Act # 0004)  General Bill, By JohnsonS 0126
+A BILL TO BE CONSIDERED.
+01/14/25 Senate Introduced and read first time SJ-82
+03/20/26 House Introduced and read first time HJ-14
+04/28/26 Governor Signed
+S 0127  Resolution, By MasseyS 0127
+A SENATE RESOLUTION FROM THE PRIOR YEAR.
+01/14/25 Senate Introduced and adopted SJ-24
+HOUSE - Session 126 (2025-2026)
+H 5538  General Bill, By PopeH 5538
+A BILL TO UPDATE BANKING RULES.
+05/06/26 House Introduced and read first time HJ-29
+"""
+    try:
+        items = api._parse_digest_bills(text, 2026, 126, "2025-2026")
+        with pytest.raises(ValueError, match="missing the house bill section"):
+            api._parse_digest_bills(text.replace("HOUSE - Session 126 (2025-2026)", ""), 2026, 126, "2025-2026")
+    finally:
+        api.close()
+
+    assert [item["billNum"] for item in items] == ["S126", "H5538"]
+    assert items[0]["lastActionDate"] == "2026-04-28"
+    assert items[0]["chapter"] == "Act 4"
+    assert items[1]["billTitle"] == "A BILL TO UPDATE BANKING RULES."
+    assert items[1]["detailPath"].endswith("/sess126_2025-2026/bills/5538.htm")
 
 
 def test_fetch_bill_detail_reads_status_cover_sheet() -> None:

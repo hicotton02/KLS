@@ -38,11 +38,10 @@ data:
   KLS_ARKANSAS_SITE_BASE: https://www.arkleg.state.ar.us
   KLS_ARKANSAS_YEARS: "2026"
   KLS_CALIFORNIA_SITE_BASE: https://leginfo.legislature.ca.gov
-  KLS_CALIFORNIA_YEARS: "2026"
   KLS_GEORGIA_SITE_BASE: https://www.legis.ga.gov
   KLS_GEORGIA_YEARS: "2025"
   KLS_DELAWARE_SITE_BASE: https://legis.delaware.gov
-  KLS_DELAWARE_YEARS: "2025"
+  KLS_DELAWARE_YEARS: "2027"
   KLS_FLORIDA_SITE_BASE: https://www.flsenate.gov
   KLS_FLORIDA_YEARS: "2026"
   KLS_HAWAII_SITE_BASE: https://data.capitol.hawaii.gov

@@ -5,26 +5,21 @@ import re
 from datetime import datetime
 from typing import Any
 from urllib.parse import parse_qs, urlparse
+from zoneinfo import ZoneInfo
 
 import httpx
 from bs4 import BeautifulSoup, Tag
 
 from app.http_documents import absolute_url, fetch_document_text
+from app.http_retry import post_with_retries
 from app.settings import Settings
 from app.text_utils import clean_text, first_non_empty
 
 
-DELAWARE_FEED_NAMES = (
-    "IntroducedLegislation",
-    "CommitteeLegislation",
-    "StrickenLegislation",
-    "OutOfCommitteeLegislation",
-    "InLieuLegislation",
-    "HousePassedLegislation",
-    "SenatePassedLegislation",
-    "GovernorSignedLegislation",
-)
+DELAWARE_LEGISLATION_PAGE_SIZE = 20
+DELAWARE_MAX_LEGISLATION = 10000
 DELAWARE_TOKEN_PATTERN = re.compile(r"[A-Z]+|\d+")
+DELAWARE_GRID_AMENDMENT_SUFFIX = re.compile(r"(?<=\d)(?:\s+(?:w/\s*)?|\s*-\s*)[HS]A\s*\d+\b", re.IGNORECASE)
 DELAWARE_STATUS_DATE_PATTERN = re.compile(r"^(?P<status>.+?)\s+(?P<date>\d{1,2}/\d{1,2}/\d{2,4})$")
 DELAWARE_CHAPTER_PATTERN = re.compile(r"(?:chapter|chp)\s*0*(\d+)", re.IGNORECASE)
 DELAWARE_HEADING_PATTERNS = (
@@ -53,6 +48,9 @@ def parse_delaware_date(value: str | None) -> str:
     raw = clean_text(value)
     if not raw:
         return ""
+    microsoft_date = re.fullmatch(r"/Date\((-?\d+)(?:[+-]\d{4})?\)/", raw)
+    if microsoft_date:
+        return datetime.fromtimestamp(int(microsoft_date[1]) / 1000, ZoneInfo("America/New_York")).date().isoformat()
     if raw[:4].isdigit() and "-" in raw and len(raw) >= 10:
         return raw[:10]
     for fmt in ("%m/%d/%y", "%m/%d/%Y", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%S.%f"):
@@ -70,6 +68,10 @@ def normalize_delaware_bill_number(value: str | None) -> str:
     if not tokens:
         return ""
     return "".join(tokens)
+
+
+def delaware_grid_display_code(value: str | None) -> str:
+    return DELAWARE_GRID_AMENDMENT_SUFFIX.split(clean_text(value), maxsplit=1)[0].strip()
 
 
 def _sort_bill_key(bill_num: str) -> tuple[tuple[int, str | int], ...]:
@@ -115,27 +117,64 @@ class DelawareApiClient:
     def fetch_year_bills(self, year: int) -> list[dict[str, Any]]:
         session_start = delaware_session_start_year(year)
         general_assembly = delaware_general_assembly(session_start)
-        items_by_legislation_id: dict[int, dict[str, Any]] = {}
-
-        for feed_name in DELAWARE_FEED_NAMES:
-            response = self.client.get(
-                f"/json/JsonFeed/{feed_name}",
-                params={"legislationTypeId": 1, "sort": "asc", "selectedGA": general_assembly},
+        items: list[dict[str, Any]] = []
+        seen_ids: set[int] = set()
+        seen_bill_numbers: set[str] = set()
+        page_size = DELAWARE_LEGISLATION_PAGE_SIZE
+        total = None
+        while total is None or len(items) < total:
+            offset = len(items)
+            response = post_with_retries(
+                self.client,
+                "/json/AllLegislation/GetAllLegislation",
+                max_attempts=3,
+                base_delay_seconds=2.0,
+                data={
+                    "selectedGA": general_assembly,
+                    "page": offset // page_size + 1,
+                    "pageSize": page_size,
+                    "take": page_size,
+                    "skip": offset,
+                    "sort": "LegislationId-asc",
+                    "fromIntroDate": "",
+                    "toIntroDate": "",
+                    "coSponsorCheck": "false",
+                    "sponsorName": "",
+                    "selectedChamberId": "",
+                    "selectedOriginatedChamberId": "",
+                },
+                headers={
+                    "X-Requested-With": "XMLHttpRequest",
+                    "Referer": self.settings.delaware_site_base.rstrip("/") + "/AllLegislation",
+                },
             )
             response.raise_for_status()
             payload = response.json()
-            for raw_item in payload.get("Items") or []:
-                normalized = self._normalize_feed_item(raw_item, session_start)
-                if normalized is None:
-                    continue
-                legislation_id = int(normalized["legislationId"])
-                existing = items_by_legislation_id.get(legislation_id)
-                if existing is None:
-                    items_by_legislation_id[legislation_id] = normalized
-                    continue
-                items_by_legislation_id[legislation_id] = self._merge_feed_items(existing, normalized)
-
-        return sorted(items_by_legislation_id.values(), key=lambda item: _sort_bill_key(str(item["billNum"])))
+            reported = payload.get("Total")
+            rows = payload.get("Data")
+            if (type(reported) is not int or not 0 < reported <= DELAWARE_MAX_LEGISLATION
+                    or (total is not None and total != reported) or payload.get("Errors")
+                    or not isinstance(rows, list) or len(rows) != min(page_size, reported - offset)):
+                raise ValueError(f"Delaware reported incomplete legislation results for GA {general_assembly}")
+            total = reported
+            for row in rows:
+                legislation_id = row.get("LegislationId")
+                if (row.get("AssemblyNumber") != general_assembly or type(legislation_id) is not int
+                        or legislation_id <= 0 or legislation_id in seen_ids):
+                    raise ValueError(f"Delaware returned a duplicate or wrong-assembly record for GA {general_assembly}")
+                item = self._normalize_feed_item({
+                    "Title": delaware_grid_display_code(row.get("LegislationDisplayCode")),
+                    "Link": f"/BillDetail?legislationId={legislation_id}",
+                    "LongTitle": row.get("LongTitle"),
+                    "Synopsis": row.get("Synopsis"),
+                    "IntroducedDate": row.get("IntroductionDateTime"),
+                }, session_start)
+                if item is None or item["billNum"] in seen_bill_numbers:
+                    raise ValueError(f"Delaware returned an invalid or duplicate bill number for GA {general_assembly}")
+                seen_ids.add(legislation_id)
+                seen_bill_numbers.add(item["billNum"])
+                items.append(item)
+        return sorted(items, key=lambda item: _sort_bill_key(str(item["billNum"])))
 
     def fetch_bill_detail(self, detail_path: str, item: dict[str, Any] | None = None) -> dict[str, Any]:
         legislation_id = self._legislation_id_from_value((item or {}).get("legislationId") or detail_path)
@@ -336,18 +375,6 @@ class DelawareApiClient:
             "summaryText": synopsis,
             "year": session_start,
         }
-
-    @staticmethod
-    def _merge_feed_items(existing: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
-        merged = dict(existing)
-        for key in ("catchTitle", "billTitle", "synopsis", "summaryText", "displayCode", "currentVersionFingerprint"):
-            current_value = clean_text(merged.get(key))
-            candidate_value = clean_text(candidate.get(key))
-            if len(candidate_value) > len(current_value):
-                merged[key] = candidate_value
-        if not merged.get("lastActionDate") and candidate.get("lastActionDate"):
-            merged["lastActionDate"] = candidate["lastActionDate"]
-        return merged
 
     def _build_fallback_detail(
         self,

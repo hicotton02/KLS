@@ -1,54 +1,47 @@
 from __future__ import annotations
 
 import httpx
+import pytest
+from urllib.parse import parse_qs
 
-from app.delaware_api import DelawareApiClient
+from app.delaware_api import DelawareApiClient, delaware_grid_display_code
 from app.settings import get_settings
 
 
-def test_fetch_year_bills_dedupes_official_feed_union() -> None:
+def test_fetch_year_bills_uses_every_page_of_the_requested_assembly(monkeypatch) -> None:
     settings = get_settings()
     api = DelawareApiClient(settings)
     api.close()
 
-    introduced_payload = {
-        "Items": [
+    monkeypatch.setattr("app.delaware_api.DELAWARE_LEGISLATION_PAGE_SIZE", 1)
+    pages = [
             {
-                "Title": "HB 270",
-                "LongTitle": "AN ACT TO AMEND TITLE 29 OF THE DELAWARE CODE.",
-                "Synopsis": "Makes a narrow administrative change.",
-                "Link": "https://legis.delaware.gov/BillDetail?legislationId=142808",
-                "IntroducedDate": "2026-01-22T12:00:00",
-            }
-        ]
-    }
-    house_passed_payload = {
-        "Items": [
-            {
-                "Title": "HB 270",
+                "AssemblyNumber": 153,
+                "LegislationDisplayCode": "HB 270 w/ HA 1 + SA 1",
                 "LongTitle": "AN ACT TO AMEND TITLE 29 OF THE DELAWARE CODE RELATING TO CAPITAL PROJECTS.",
                 "Synopsis": "Makes a narrow administrative change and updates capital projects.",
-                "Link": "https://legis.delaware.gov/BillDetail?legislationId=142808",
-                "IntroducedDate": "2026-01-22T12:00:00",
+                "LegislationId": 142808,
+                "IntroductionDateTime": "/Date(1769126400000)/",
             },
             {
-                "Title": "SB 10",
+                "AssemblyNumber": 153,
+                "LegislationDisplayCode": "SB 10",
                 "LongTitle": "AN ACT TO AMEND TITLE 18 OF THE DELAWARE CODE.",
                 "Synopsis": "Adjusts insurance coverage standards.",
-                "Link": "https://legis.delaware.gov/BillDetail?legislationId=142900",
-                "IntroducedDate": "2026-02-01T08:00:00",
+                "LegislationId": 142900,
+                "IntroductionDateTime": "2026-02-01T08:00:00",
             },
-        ]
-    }
+    ]
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/json/JsonFeed/IntroducedLegislation"):
-            return httpx.Response(200, json=introduced_payload, request=request)
-        if request.url.path.endswith("/json/JsonFeed/HousePassedLegislation"):
-            return httpx.Response(200, json=house_passed_payload, request=request)
-        if "/json/JsonFeed/" in request.url.path:
-            return httpx.Response(200, json={"Items": []}, request=request)
-        raise AssertionError(f"Unexpected request: {request.method} {request.url}")
+        assert request.method == "POST"
+        assert request.url.path == "/json/AllLegislation/GetAllLegislation"
+        form = parse_qs(request.content.decode())
+        assert form["selectedGA"] == ["153"]
+        assert "selectedLegislationTypeId" not in form
+        offset = int(form["skip"][0])
+        assert form["page"] == [str(offset + 1)]
+        return httpx.Response(200, json={"Total": 2, "Data": [pages[offset]]})
 
     api.client = httpx.Client(
         base_url=settings.delaware_site_base,
@@ -64,6 +57,41 @@ def test_fetch_year_bills_dedupes_official_feed_union() -> None:
     assert [item["billNum"] for item in items] == ["HB270", "SB10"]
     assert items[0]["detailPath"] == "https://legis.delaware.gov/BillDetail?legislationId=142808"
     assert items[0]["catchTitle"] == "AN ACT TO AMEND TITLE 29 OF THE DELAWARE CODE RELATING TO CAPITAL PROJECTS."
+    assert items[0]["lastActionDate"] == "2026-01-22"
+
+
+@pytest.mark.parametrize(("raw", "expected"), [
+    ("HB 1 -HA 1", "HB 1"),
+    ("HB 24 SA 1 w/ HA 1", "HB 24"),
+    ("HS 1 for HB 62 w/ HA 1", "HS 1 for HB 62"),
+    ("HA 10 to SS 1 for SB 300", "HA 10 to SS 1 for SB 300"),
+])
+def test_delaware_grid_preserves_bill_identity_without_amendment_notes(raw, expected):
+    assert delaware_grid_display_code(raw) == expected
+
+
+@pytest.mark.parametrize("defect", ["short", "wrong-assembly", "duplicate", "total-changed"])
+def test_fetch_year_bills_rejects_incomplete_or_wrong_scope(monkeypatch, defect) -> None:
+    monkeypatch.setattr("app.delaware_api.DELAWARE_LEGISLATION_PAGE_SIZE", 1)
+    api = DelawareApiClient(get_settings())
+    api.close()
+    first = {"AssemblyNumber": 153, "LegislationId": 101, "LegislationDisplayCode": "HB 1"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if parse_qs(request.content.decode())["page"] == ["1"]:
+            return httpx.Response(200, json={"Total": 2, "Data": [first]})
+        second = {"AssemblyNumber": 153, "LegislationId": 102, "LegislationDisplayCode": "HB 2"}
+        if defect == "wrong-assembly":
+            second["AssemblyNumber"] = 154
+        return httpx.Response(200, json={
+            "Total": 3 if defect == "total-changed" else 2,
+            "Data": [] if defect == "short" else [first if defect == "duplicate" else second],
+        })
+
+    with httpx.Client(base_url=api.settings.delaware_site_base, transport=httpx.MockTransport(handler)) as client:
+        api.client = client
+        with pytest.raises(ValueError, match="Delaware"):
+            api.fetch_year_bills(2026)
 
 
 def test_fetch_bill_detail_extracts_documents_actions_and_related_amendments() -> None:

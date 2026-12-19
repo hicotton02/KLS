@@ -1,0 +1,3 @@
+FROM registry.skazproconsulting.com/keeping-law-simple/web:20261219-nh-cards1@sha256:f4fd94497471af0f4828cda108628e4fd2211bc3e7384c5ce4d0b4f7c32d5f45
+
+COPY app/delaware_api.py app/southcarolina_api.py /app/app/

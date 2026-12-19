@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import re
 from datetime import datetime
 from typing import Any
@@ -7,6 +8,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 from bs4 import BeautifulSoup, NavigableString, Tag
+from pypdf import PdfReader
 
 from app.http_documents import absolute_url, fetch_document_text
 from app.settings import Settings
@@ -17,6 +19,15 @@ SOUTH_CAROLINA_BILL_NUMBER_PATTERN = re.compile(r"^([HS])\.\s*(\d+)$", re.IGNORE
 SOUTH_CAROLINA_INTRO_PATH_PATTERN = re.compile(
     r"(?P<prefix>/sess(?P<session>\d+)_(?P<start>\d{4})-(?P<end>\d{4}))/(?P<kind>[hs])intro(?P<year2>\d{2})/\d{8}\.htm",
     re.IGNORECASE,
+)
+SOUTH_CAROLINA_DIGEST_MAX_BYTES = 16 * 1024 * 1024
+SOUTH_CAROLINA_DIGEST_HEADER = re.compile(
+    r"^([HS]) (\d{4}) +(?:\(Rat # \d+(?:, Act # (\d+))?\) +)?"
+    r"(?:General Bill|Joint Resolution|Concurrent Resolution|Resolution),[^\n]*",
+    re.MULTILINE,
+)
+SOUTH_CAROLINA_DIGEST_ACTION = re.compile(
+    r"^(\d{2}/\d{2}/\d{2}) +(?:(House|Senate) +)?([^\n]+)", re.MULTILINE,
 )
 
 
@@ -63,6 +74,7 @@ class SouthCarolinaApiClient:
         self.client.close()
 
     def fetch_year_bills(self, year: int) -> list[dict[str, Any]]:
+        self.index_requires_detail_fetch = True
         items: list[dict[str, Any]] = []
         seen: set[str] = set()
         for intro_index_path in ("/sessphp/hintros.php", "/sessphp/sintros.php"):
@@ -120,9 +132,100 @@ class SouthCarolinaApiClient:
                         }
                     )
 
-        if not items:
-            raise ValueError(f"South Carolina introduction indexes returned no bill records for {year}")
+        if {item["billType"] for item in items} != {"H", "S"}:
+            items = self._fetch_final_digest(year)
+            self.index_requires_detail_fetch = False
         return sorted(items, key=lambda item: _sort_bill_key(str(item["billNum"])))
+
+    def _fetch_final_digest(self, year: int) -> list[dict[str, Any]]:
+        start = year if year % 2 else year - 1
+        session = 126 + (start - 2025) // 2
+        scope = f"{start}-{start + 1}"
+        with self.client.stream("GET", f"/digest/digest_final_{year}.pdf") as response:
+            if response.status_code == 404:
+                raise ValueError(f"South Carolina introduction indexes returned no bill records for {year}")
+            response.raise_for_status()
+            data = bytearray()
+            for chunk in response.iter_bytes():
+                data.extend(chunk)
+                if len(data) > SOUTH_CAROLINA_DIGEST_MAX_BYTES:
+                    raise ValueError("South Carolina final digest is too large")
+        if not data.startswith(b"%PDF-"):
+            raise ValueError("South Carolina final digest did not return a PDF")
+        reader = PdfReader(io.BytesIO(data))
+        if len(reader.pages) > 2000:
+            raise ValueError("South Carolina final digest has too many pages")
+        if f"FINAL DIGEST {scope}" not in (reader.pages[0].extract_text() or ""):
+            raise ValueError("South Carolina final digest is for a different session")
+        pages = []
+        end_marker = f"Bill History Index Formal Report - Session {session} ({scope})"
+        for page in reader.pages:
+            page_text = page.extract_text() or ""
+            if end_marker in page_text:
+                break
+            pages.append(page_text)
+        else:
+            raise ValueError("South Carolina final digest is missing its subject index")
+        return self._parse_digest_bills("\n".join(pages), year, session, scope)
+
+    def _parse_digest_bills(self, text: str, year: int, session: int, scope: str) -> list[dict[str, Any]]:
+        for chamber in ("SENATE", "HOUSE"):
+            if f"{chamber} - Session {session} ({scope})" not in text:
+                raise ValueError(f"South Carolina final digest is missing the {chamber.lower()} bill section")
+        heads = list(SOUTH_CAROLINA_DIGEST_HEADER.finditer(text))
+        items = []
+        seen: set[str] = set()
+        for idx, header in enumerate(heads):
+            kind, number, act = header.groups()
+            number = str(int(number))
+            bill_num = kind + number
+            if bill_num in seen:
+                raise ValueError(f"South Carolina final digest repeats {bill_num}")
+            seen.add(bill_num)
+            end = heads[idx + 1].start() if idx + 1 < len(heads) else len(text)
+            body = text[header.end():end]
+            actions = list(SOUTH_CAROLINA_DIGEST_ACTION.finditer(body))
+            # The introductions pages include bills taken up by either chamber that year.
+            if not any(
+                parse_south_carolina_date(action[1]).startswith(f"{year}-")
+                and action[2] and action[3].startswith("Introduced")
+                for action in actions
+            ):
+                continue
+            lines = [
+                line.strip() for line in body[:actions[0].start()].splitlines()
+                if line.strip() and not line.startswith((
+                    "Similar (", "LEGISLATIVE SERVICES AGENCY", "HOUSE - Session", "SENATE - Session"
+                ))
+            ]
+            title_start = next(
+                (i for i, line in enumerate(lines) if line.isupper()), len(lines)
+            )
+            title = clean_text(" ".join(lines[title_start:])) or bill_num
+            by = header[0].partition(", By ")[2]
+            # The printed digest repeats the bill label at the end of some headings.
+            by = re.sub(rf"{kind} {int(number):04d}$", "", by).strip()
+            sponsor = clean_text(" ".join([by, *lines[:title_start]])).strip(", ")
+            date, _, action = actions[-1].groups()
+            path = absolute_url(self.settings.south_carolina_site_base, f"/sess{session}_{scope}/bills/{number}.htm")
+            items.append({
+                "billNum": bill_num,
+                "billType": kind,
+                "catchTitle": title,
+                "billTitle": title,
+                "sponsor": sponsor,
+                "lastAction": clean_text(action),
+                "lastActionDate": parse_south_carolina_date(date),
+                "billStatus": clean_text(action),
+                "chapter": f"Act {int(act)}" if act and int(act) else "",
+                "detailPath": path,
+                "currentVersionPath": path,
+                "sessionId": str(session),
+                "billNumberOnly": number,
+            })
+        if {item["billType"] for item in items} != {"H", "S"}:
+            raise ValueError(f"South Carolina final digest has incomplete bill records for {year}")
+        return items
 
     def fetch_bill_detail(self, detail_path: str, item: dict[str, Any] | None = None) -> dict[str, Any]:
         response = self.client.get(detail_path)

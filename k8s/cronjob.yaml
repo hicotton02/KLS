@@ -66,7 +66,7 @@ spec:
           restartPolicy: Never
           containers:
             - name: sync
-              image: registry.skazproconsulting.com/keeping-law-simple/web:20261219-nh-cards1@sha256:f4fd94497471af0f4828cda108628e4fd2211bc3e7384c5ce4d0b4f7c32d5f45
+              image: registry.skazproconsulting.com/keeping-law-simple/web:20261219-closed-feeds-c@sha256:194fc257875dc82d8b0a914747a387d530623b0ffbf78ac10689b1a15afaca4a
               imagePullPolicy: IfNotPresent
               command:
                 - sh

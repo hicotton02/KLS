@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
 
+from app.california_sessions import california_feed_year
+
 
 def _parse_bool(value: str | None, default: bool = False) -> bool:
     if value is None:
@@ -254,7 +256,7 @@ def get_settings() -> Settings:
         arkansas_site_base=os.getenv("KLS_ARKANSAS_SITE_BASE", "https://www.arkleg.state.ar.us"),
         arkansas_years=_parse_int_list(os.getenv("KLS_ARKANSAS_YEARS"), default=(current_year,)),
         california_site_base=os.getenv("KLS_CALIFORNIA_SITE_BASE", "https://leginfo.legislature.ca.gov"),
-        california_years=_parse_int_list(os.getenv("KLS_CALIFORNIA_YEARS"), default=(current_year,)),
+        california_years=_parse_int_list(os.getenv("KLS_CALIFORNIA_YEARS"), default=(california_feed_year(),)),
         georgia_site_base=os.getenv("KLS_GEORGIA_SITE_BASE", "https://www.legis.ga.gov"),
         georgia_years=_parse_int_list(os.getenv("KLS_GEORGIA_YEARS"), default=(current_odd_session_year,)),
         delaware_site_base=os.getenv("KLS_DELAWARE_SITE_BASE", "https://legis.delaware.gov"),
