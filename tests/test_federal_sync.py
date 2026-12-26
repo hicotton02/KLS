@@ -6,7 +6,10 @@ import pytest
 
 from app.db import connect, get_sync_status, upsert_bill
 from app.federal_api import CongressApiClient
-from app.federal_sync import coverage, mark_work, pending_work, save_catalog, sync_federal_inventory, sync_lease
+from app.federal_sync import (
+    MAX_HELD_SOURCE_ATTEMPTS, coverage, mark_work, pending_work, save_catalog,
+    source_hold_work, sync_federal_inventory, sync_lease,
+)
 from app.settings import get_settings
 
 
@@ -117,6 +120,27 @@ def test_failed_work_has_cooldown_and_does_not_starve_new_bills():
     assert [r['bill_num'] for r in pending_work([119],10)]==['HR2']
     assert coverage([119])['failed']==1
     assert coverage([119])['stored']==0
+
+
+def test_optional_source_rechecks_stop_but_new_official_versions_are_processed():
+    save_catalog(119, [item(1), item(2), item(3)])
+    for row in pending_work([119], 3):
+        store_bill(int(row['bill_num'][2:]))
+        mark_work(row)
+    with connect() as c:
+        c.execute("""INSERT INTO bill_summary_work(bill_id,state,source_version,status,created_at,updated_at)
+                     SELECT id,state,'held','source_hold',created_at,updated_at FROM bills WHERE state='us'""")
+        c.execute("""UPDATE federal_bill_work SET processed_at='2000-01-01T00:00:00+00:00', attempts=?
+                     WHERE bill_num='HR1'""", (MAX_HELD_SOURCE_ATTEMPTS,))
+        c.execute("""UPDATE federal_bill_work SET processed_at='2000-01-01T00:00:00+00:00', attempts=?
+                     WHERE bill_num='HR2'""", (MAX_HELD_SOURCE_ATTEMPTS-1,))
+        c.commit()
+    assert [r['bill_num'] for r in source_hold_work([119], 10)] == ['HR2']
+    assert pending_work([119], 10) == []
+
+    save_catalog(119, [item(1, updateDateIncludingText='2026-09-21'), item(2), item(3)])
+    assert [r['bill_num'] for r in pending_work([119], 10)] == ['HR1']
+    assert [r['bill_num'] for r in source_hold_work([119], 10)] == ['HR2']
 
 
 def test_new_catalog_does_not_count_removed_inventory_items(monkeypatch):

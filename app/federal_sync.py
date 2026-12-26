@@ -13,6 +13,9 @@ from app.federal_api import CongressApiClient, congress_bill_identifier
 from app.settings import get_settings
 
 
+MAX_HELD_SOURCE_ATTEMPTS = 24
+
+
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -106,8 +109,10 @@ def source_hold_work(congresses: list[int], limit: int) -> list[dict]:
             JOIN bill_summary_work q ON q.bill_id=b.id
             WHERE w.congress IN ({placeholders}) AND w.processed_version=w.source_version
               AND q.status='source_hold' AND q.owner IS NULL
+              AND w.attempts < ?
               AND coalesce(b.catch_title,'') NOT LIKE ?
-            ORDER BY coalesce(w.processed_at,'') DESC,w.bill_num""", [*congresses, 'Reserved for %']).fetchall()
+            ORDER BY coalesce(w.processed_at,'') DESC,w.bill_num""",
+            [*congresses, MAX_HELD_SOURCE_ATTEMPTS, 'Reserved for %']).fetchall()
     due = []
     for row in rows:
         def parsed(value):

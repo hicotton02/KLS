@@ -36,7 +36,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: worker
-              image: registry.skazproconsulting.com/keeping-law-simple/web:20261121-record3-federal@sha256:c4803a0e0337f6e9e62bf8fedd27f44448dbff97ae17817e3797fc132fe214ec
+              image: registry.skazproconsulting.com/keeping-law-simple/web:20261226-federal-cap-a@sha256:729132e5e56eb27c6a3035571cb8b01f7300fd219a81ab4b4d77ac53f731076f
               command: [python, -m, app.federal_sync, --limit, "100"]
               env:
                 - name: PGPASSWORD
