@@ -1,0 +1,4 @@
+FROM registry.skazproconsulting.com/keeping-law-simple/web:20261219-closed-feeds-c@sha256:194fc257875dc82d8b0a914747a387d530623b0ffbf78ac10689b1a15afaca4a
+
+COPY --chown=10001:10001 app/wyoming_api.py /app/app/wyoming_api.py
+COPY --chown=10001:10001 scripts/repair_wyoming_vote_identities.py /app/scripts/repair_wyoming_vote_identities.py

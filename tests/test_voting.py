@@ -1,7 +1,62 @@
 from collections import Counter
 
+import httpx
+
+from app.settings import get_settings
 from app.voting import build_wyoming_roll_calls
 from app.wyoming_api import WyomingApiClient
+from scripts.repair_wyoming_vote_identities import repair_plan
+
+
+def test_2026_votes_resolve_when_historical_roster_is_down(monkeypatch) -> None:
+    roster = [{"firstName": "Scott", "lastName": "Smith", "name": "Scott Smith",
+               "legID": 2093, "party": "R", "district": "H05"}]
+
+    def get_roster(_client, path):
+        assert path == "/legislator/2026/H"
+        return httpx.Response(200, json=roster, request=httpx.Request("GET", "https://web.wyoleg.gov"))
+
+    def failed_search(_client, path, **_kwargs):
+        assert path == "/legislator/search"
+        return httpx.Response(500, request=httpx.Request("POST", "https://web.wyoleg.gov"))
+
+    monkeypatch.setattr("app.wyoming_api.get_with_retries", get_roster)
+    monkeypatch.setattr("app.wyoming_api.post_with_retries", failed_search)
+    api = WyomingApiClient(get_settings())
+    try:
+        house = api.fetch_legislators(2026, "H")
+    finally:
+        api.close()
+    detail = {"year": 2026, "bill": "HB0083", "rollCalls": [{
+        "voteID": 5361, "chamber": "H", "voteType": "F", "yesVotes": "Smith, S", "yesVotesCount": 1,
+    }]}
+    vote = build_wyoming_roll_calls(detail, {"H": house}, timestamp="2026-12-27T00:00:00Z")[0]["members"][0]
+    assert vote["member_key"] == "wy-2093"
+    assert vote["legislator_name"] == "Scott Smith"
+
+
+def test_roster_repair_skips_ambiguous_votes_duplicates_and_explanations() -> None:
+    roster = {"H": [
+        {"firstName": "Scott", "lastName": "Smith", "name": "Scott Smith", "legID": 2093},
+        {"firstName": "Gary", "lastName": "Brown", "name": "Gary Brown", "legID": 2140},
+        {"firstName": "Landon", "lastName": "Brown", "name": "Landon Brown", "legID": 2034},
+    ]}
+
+    def vote(row_id, roll_call, key, label, source_id=None):
+        return {"id": row_id, "chamber": "H", "bill_num": "HB0083", "special_session_key": -1,
+                "roll_call_key": roll_call, "member_key": key, "vote_label": label,
+                "source_legislator_id": source_id, "updated_at": "2026-12-27T00:00:00Z"}
+
+    planned, skipped = repair_plan([
+        vote(1, "a", "wy-h-smith", "Smith"),
+        vote(2, "b", "wy-h-smith-s", "SMITH, S"),
+        vote(3, "b", "wy-2093", "Smith", "2093"),
+        vote(4, "c", "wy-h-brown", "Brown"),
+        vote(5, "d", "wy-h-brown-g", "Brown, G"),
+        vote(6, "e", "wy-h-smith-s", "SMITH, S"),
+    ], roster, {"wy-h-brown-g"})
+    assert [(row["id"], row["member_key"]) for row in planned] == [(1, "wy-2093"), (6, "wy-2093")]
+    assert skipped == {"unmatched": 1, "linked_explanation": 1, "conflicting_roll_call": 1}
 
 
 def test_build_wyoming_roll_calls_resolves_initialed_and_unique_names() -> None:

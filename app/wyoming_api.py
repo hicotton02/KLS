@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import httpx
@@ -7,6 +8,9 @@ import httpx
 from app.http_retry import get_with_retries, post_with_retries
 from app.settings import Settings
 from app.text_utils import html_to_text, pdf_bytes_to_text
+
+
+logger = logging.getLogger(__name__)
 
 
 LIST_FIELDS = ",".join(
@@ -79,13 +83,21 @@ class WyomingApiClient:
 
         historical_legislators = self._historical_roster_cache.get(year)
         if historical_legislators is None:
-            historical_response = post_with_retries(
-                self.client,
-                "/legislator/search",
-                json={"serviceYearStart": str(year), "serviceYearEnd": str(year)},
-            )
-            historical_response.raise_for_status()
-            historical_payload = historical_response.json()
+            try:
+                historical_response = post_with_retries(
+                    self.client,
+                    "/legislator/search",
+                    json={"serviceYearStart": str(year), "serviceYearEnd": str(year)},
+                    max_attempts=2,
+                )
+                historical_response.raise_for_status()
+                historical_payload = historical_response.json()
+            except (httpx.HTTPError, ValueError) as exc:
+                if not any(isinstance(item, dict) and item.get("legID") for item in current_legislators):
+                    raise
+                logger.warning("Wyoming historical roster unavailable for %s; using the %s chamber roster: %s",
+                               year, chamber, exc)
+                historical_payload = []
             historical_legislators = [
                 item
                 for raw_item in (historical_payload if isinstance(historical_payload, list) else [])
