@@ -28,7 +28,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: site
-          image: registry.skazproconsulting.com/keeping-law-simple/site:20261102-news1-site@sha256:7a4642ad2ec7fd646f8a38fff3b029f701a480d41c15c83a0166a2605b972083
+          image: registry.skazproconsulting.com/keeping-law-simple/site:20261227-ga4-optin-a@sha256:d565019581dc9d180d85ae011bc4a7727913df70624fe81f2e553322378338e0
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000

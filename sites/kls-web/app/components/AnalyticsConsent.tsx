@@ -13,14 +13,19 @@ type AnalyticsWindow = Window & {
 };
 
 function analyticsWindow() {
-  return window as AnalyticsWindow;
+  const current = window as AnalyticsWindow;
+  current.dataLayer ??= [];
+  current.gtag ??= function gtag() {
+    // Google consumes Arguments records, not rest-parameter arrays.
+    // eslint-disable-next-line prefer-rest-params
+    current.dataLayer?.push(arguments);
+  };
+  return current;
 }
 
 function setGoogleConsent(choice: ConsentChoice, adsEnabled: boolean) {
   const current = analyticsWindow();
-  current.dataLayer = current.dataLayer || [];
-  current.gtag = current.gtag || function gtag(...args: unknown[]) { current.dataLayer?.push(args); };
-  current.gtag("consent", "update", {
+  current.gtag?.("consent", "update", {
     analytics_storage: choice,
     ...(!adsEnabled ? { ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied" } : {}),
   });
@@ -30,14 +35,12 @@ function loadAnalytics(measurementId: string, adsEnabled: boolean) {
   const current = analyticsWindow();
   if (current.__klsAnalyticsLoaded) return;
   current.__klsAnalyticsLoaded = true;
-  current.dataLayer = current.dataLayer || [];
-  current.gtag = current.gtag || function gtag(...args: unknown[]) { current.dataLayer?.push(args); };
-  current.gtag("consent", "default", {
+  current.gtag?.("consent", "default", {
     analytics_storage: "granted",
     ...(!adsEnabled ? { ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied" } : {}),
   });
-  current.gtag("js", new Date());
-  current.gtag("config", measurementId, { send_page_view: false });
+  current.gtag?.("js", new Date());
+  current.gtag?.("config", measurementId, { send_page_view: false });
 
   const script = document.createElement("script");
   script.async = true;
