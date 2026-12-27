@@ -92,3 +92,26 @@ def test_disabled_collection(client, monkeypatch):
     monkeypatch.setenv("KLS_ANALYTICS_ENABLED", "0")
     get_settings.cache_clear()
     assert send(client, [event()]).status_code == 503
+
+
+@pytest.mark.parametrize(("headers", "expected", "lookups"), [
+    ({"x-forwarded-for": "1.1.1.1, 8.8.8.8"}, True, ["8.8.8.8"]),
+    ({"x-forwarded-for": "8.8.8.8, 1.1.1.1", "cf-ipcountry": "US"}, False, ["1.1.1.1"]),
+    ({"x-forwarded-for": "8.8.8.8, 10.0.0.1"}, False, []),
+    ({"x-forwarded-for": "8.8.8.8, invalid"}, False, []),
+    ({"x-forwarded-for": "9.9.9.9"}, False, ["9.9.9.9"]),
+    ({"x-real-ip": "8.8.8.8", "cf-connecting-ip": "8.8.8.8"}, False, []),
+    ({"x-forwarded-for": "8.8.8.8", "sec-gpc": "1"}, False, []),
+])
+def test_analytics_policy_only_uses_public_edge_address(client, monkeypatch, headers, expected, lookups):
+    seen = []
+
+    def lookup(_resolver, address):
+        seen.append(address)
+        return ({"8.8.8.8": "US", "1.1.1.1": "CA"}.get(address),)
+
+    monkeypatch.setattr(GeoIPResolver, "lookup_location", lookup)
+    response = client.get("/api/analytics-policy", headers=headers)
+    assert response.json() == {"us_default": expected, "blocked": headers.get("sec-gpc") == "1"}
+    assert response.headers["cache-control"] == "private, no-store"
+    assert seen == lookups

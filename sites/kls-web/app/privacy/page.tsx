@@ -15,15 +15,19 @@ export default function PrivacyPage() {
     <InfoPage
       eyebrow="Privacy"
       title="We collect less because less can go wrong."
-      intro="This page explains the basic information Keeping Law Simple uses to run the site, measure useful pages, and answer messages. Last updated September 13, 2026."
+      intro="This page explains the basic information Keeping Law Simple uses to run the site, measure useful pages, and answer messages. Last updated December 27, 2026."
     >
       <section>
         <h2>Basic server records</h2>
         <p>Like most websites, the server records the page requested, time, browser description, referrer, response status, and estimated general location. Full IP addresses are not stored in the site analytics table. A shortened anonymous signature is used to count repeat visits and spot automated traffic. These analytics records are normally kept for 180 days.</p>
       </section>
       <section>
-        <h2>Optional Google Analytics</h2>
-        <p>Google Analytics loads only after a visitor chooses “Allow analytics.” A visitor can choose “No thanks” and still use the whole site. The Privacy choices button in the footer can change that choice later.</p>
+        <h2>Google Analytics</h2>
+        {process.env.KLS_US_ANALYTICS_DEFAULT === "true" ? (
+          <p>Google Analytics is on by default for visits we can locate in the United States. For other visits, it loads only if you choose “Allow analytics.” Use Privacy choices in the footer to turn it off, or use a browser that sends Global Privacy Control. The whole site works without analytics. We do not use these visits for targeted ads.</p>
+        ) : (
+          <p>Google Analytics loads only if you choose “Allow analytics.” You can change your choice in the footer or block it with Global Privacy Control. The whole site works without analytics. We do not use these visits for targeted ads.</p>
+        )}
       </section>
       <section>
         <h2>Messages you send</h2>

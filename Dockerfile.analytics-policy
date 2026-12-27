@@ -1,0 +1,3 @@
+FROM registry.skazproconsulting.com/keeping-law-simple/web:20261102-news1-api@sha256:c54bf70f36cbf7cfb5073140b51cb29dcb775b6cf46af89d9fcd56ab6ba165ac
+
+COPY --chown=10001:10001 app/site_analytics.py /app/app/site_analytics.py

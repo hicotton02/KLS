@@ -28,7 +28,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: site
-          image: registry.skazproconsulting.com/keeping-law-simple/site:20261227-ga4-optin-a@sha256:d565019581dc9d180d85ae011bc4a7727913df70624fe81f2e553322378338e0
+          image: registry.skazproconsulting.com/keeping-law-simple/site:20261227-ga4-us-e@sha256:a50a3463648043845375647efe3e3377a7854dc74f6b3048f280299d0108bd23
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000
@@ -57,6 +57,8 @@ spec:
                 configMapKeyRef:
                   name: keeping-law-simple-config
                   key: KLS_GOOGLE_ANALYTICS_ID
+            - name: KLS_US_ANALYTICS_DEFAULT
+              value: "true"
             - name: NODE_OPTIONS
               value: --max-old-space-size=512
           readinessProbe:

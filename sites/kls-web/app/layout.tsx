@@ -71,7 +71,8 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
             </nav>
             <div className="footer-legal">
               <p>Official text always wins.</p>
-              {measurementId ? <AnalyticsConsent measurementId={measurementId} adsEnabled={adsEnabled} /> : null}
+              {measurementId ? <AnalyticsConsent measurementId={measurementId} adsEnabled={adsEnabled}
+                usDefaultEnabled={process.env.KLS_US_ANALYTICS_DEFAULT === "true"} /> : null}
             </div>
           </div>
         </footer>

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import json
 import secrets
 from datetime import datetime, timezone
@@ -9,7 +10,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 
 from app.analytics import BROWSER_PATTERN, GeoIPResolver, bot_reason_for_request, track_page_view
 from app.settings import get_settings
@@ -37,6 +38,24 @@ class SitePageViewBatch(BaseModel):
 
 def site_analytics_router(resolver: GeoIPResolver) -> APIRouter:
     router = APIRouter()
+
+    @router.get("/api/analytics-policy", include_in_schema=False)
+    async def analytics_policy(request: Request) -> JSONResponse:
+        blocked = request.headers.get("sec-gpc") == "1"
+        us_default = False
+        if not blocked and get_settings().analytics_enabled:
+            # On the public route, Envoy appends the connection address last.
+            # Earlier forwarded entries and country headers can come from callers.
+            forwarded = request.headers.getlist("x-forwarded-for")
+            try:
+                address = ipaddress.ip_address(forwarded[-1].rsplit(",", 1)[-1].strip()) if forwarded else None
+                if address is not None and address.is_global:
+                    us_default = resolver.lookup_location(str(address))[0] == "US"
+            except ValueError:
+                pass
+        return JSONResponse({"us_default": us_default, "blocked": blocked}, headers={
+            "Cache-Control": "private, no-store",
+        })
 
     def record_events(batch: SitePageViewBatch) -> int:
         config = get_settings()

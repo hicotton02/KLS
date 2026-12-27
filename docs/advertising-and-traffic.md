@@ -92,6 +92,19 @@ use consented GA4 reports for users, sessions, traffic sources, and client page 
 
 ## Verification
 
+With `KLS_US_ANALYTICS_DEFAULT=true` on the site, GA4 defaults on for a confirmed
+U.S. connection. It does not save that default as visitor consent. Non-U.S. and
+unknown visits still need opt-in. Privacy choices and Global Privacy Control can
+keep analytics off. The GA4 tag disables Google signals and ad personalization;
+the AdSense enable flag and CMP are separate. Keep Google Ads links and Google
+products & services data sharing off for this use.
+
+`/api/analytics-policy` returns only a no-store eligibility response. It relies
+on the public Envoy gateway appending the real downstream address as the last
+forwarded hop and the API being reachable publicly only through that gateway.
+Recheck that contract before enabling the flag after any proxy change. Missing
+or nonpublic addresses, missing GeoIP data, and lookup errors do not enable GA4.
+
 - Build the site, then run the rendered HTML, server analytics, and ad-consent Node tests.
   On Windows, set `WRANGLER_LOG_PATH` in PowerShell and run the vinext CLI directly;
   the existing npm build command uses Unix environment assignment.

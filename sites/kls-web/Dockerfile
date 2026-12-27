@@ -19,8 +19,8 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 
-COPY --from=build /app/dist/standalone ./
-COPY --from=build /app/server-analytics.mjs ./server-analytics.mjs
+COPY --from=build --chown=10001:10001 /app/dist/standalone ./
+COPY --from=build --chown=10001:10001 /app/server-analytics.mjs ./server-analytics.mjs
 
 EXPOSE 3000
 
