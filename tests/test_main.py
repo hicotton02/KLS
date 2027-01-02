@@ -1,3 +1,5 @@
+from xml.etree import ElementTree
+
 from fastapi.testclient import TestClient
 
 from app import main as main_module
@@ -803,6 +805,35 @@ def test_sitemap_index_lists_child_sitemaps() -> None:
     assert "https://www.keepinglawsimple.org/sitemaps/core.xml" in response.text
     assert "https://www.keepinglawsimple.org/sitemaps/wyoming.xml" in response.text
     assert "https://www.keepinglawsimple.org/sitemaps/federal.xml" in response.text
+
+
+def test_sitemap_index_batches_refresh_dates(monkeypatch) -> None:
+    _seed_state_bill("HB0001", "Older Wyoming bill", year=2025)
+    _seed_state_bill("HB0002", "Newer Wyoming bill", year=2026)
+    _seed_federal_bill()
+    lookups = []
+    original = main_module.get_latest_bill_refreshes
+
+    def lookup(states):
+        lookups.append(states)
+        return original(states)
+
+    def unexpected_lookup(_state):
+        raise AssertionError("Sitemap index should not look up areas one by one")
+
+    monkeypatch.setattr(main_module, "get_latest_bill_refreshes", lookup)
+    monkeypatch.setattr(main_module, "get_latest_bill_refresh", unexpected_lookup)
+    response = TestClient(app).get("/sitemap.xml")
+    assert response.status_code == 200
+    ns = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+    dates = {
+        node.findtext("s:loc", namespaces=ns): node.findtext("s:lastmod", namespaces=ns)
+        for node in ElementTree.fromstring(response.content)
+    }
+    assert len(lookups) == 1
+    assert dates["https://www.keepinglawsimple.org/sitemaps/wyoming.xml"] == "2026-01-11"
+    assert dates["https://www.keepinglawsimple.org/sitemaps/federal.xml"] == "2026-03-16"
+    assert dates["https://www.keepinglawsimple.org/sitemaps/alabama.xml"] is None
 
 
 def test_state_sitemap_lists_state_and_bill_pages() -> None:

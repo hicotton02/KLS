@@ -1155,6 +1155,27 @@ def get_latest_bill_refresh(state: str) -> str | None:
     return text or None
 
 
+def get_latest_bill_refreshes(states: list[str]) -> dict[str, str]:
+    if not states:
+        return {}
+    placeholders = ", ".join("?" for _ in states)
+    with connect() as connection:
+        rows = connection.execute(
+            f"""
+            SELECT state, MAX(COALESCE(source_synced_at, updated_at, created_at)) AS latest_refresh
+            FROM bills
+            WHERE state IN ({placeholders})
+            GROUP BY state
+            """,
+            states,
+        ).fetchall()
+    return {
+        row["state"]: latest
+        for row in rows
+        if (latest := str(row["latest_refresh"] or "").strip())
+    }
+
+
 def count_bills_for_year(state: str, year: int) -> int:
     with connect() as connection:
         row = connection.execute(

@@ -40,6 +40,7 @@ from app.db import (
     get_legislator_voting_record,
     get_dashboard_counts,
     get_latest_bill_refresh,
+    get_latest_bill_refreshes,
     get_sync_status,
     get_vote_explanation_overview,
     init_db,
@@ -258,6 +259,10 @@ def _build_sync_status_view(
         "is_running": is_running and not is_stale,
         "headline": headline,
         "detail": " ".join(detail_parts).strip(),
+        "evidence": {key: sync_status.get(key) for key in (
+            "started_at", "finished_at", "updated_at", "last_success_at",
+            "seen", "failed", "source_total", "stored_total",
+        )},
     }
 
 
@@ -838,12 +843,6 @@ def _jurisdiction_sitemap_entries(jurisdiction: Jurisdiction) -> dict[str, str |
     return entries
 
 
-def _jurisdiction_sitemap_lastmod(jurisdiction: Jurisdiction) -> str | None:
-    if jurisdiction.coverage_status != "live" or not jurisdiction.state_code:
-        return None
-    return format_date(get_latest_bill_refresh(jurisdiction.state_code)) or None
-
-
 def _sitemap_urlset_response(entries: dict[str, str | None]) -> Response:
     urlset = Element("urlset", xmlns="http://www.sitemaps.org/schemas/sitemap/0.9")
     for loc, lastmod in entries.items():
@@ -856,12 +855,16 @@ def _sitemap_urlset_response(entries: dict[str, str | None]) -> Response:
 
 def _sitemap_index_entries() -> list[tuple[str, str | None]]:
     index_entries: list[tuple[str, str | None]] = [(_absolute_url("/sitemaps/core.xml"), None)]
-    for jurisdiction in list_jurisdictions():
-        if jurisdiction.coverage_status != "live" or not jurisdiction.state_code:
-            continue
-        index_entries.append(
-            (_absolute_url(f"/sitemaps/{jurisdiction.slug}.xml"), _jurisdiction_sitemap_lastmod(jurisdiction))
-        )
+    jurisdictions = [
+        (jurisdiction.slug, jurisdiction.state_code)
+        for jurisdiction in list_jurisdictions()
+        if jurisdiction.coverage_status == "live" and jurisdiction.state_code
+    ]
+    refreshes = get_latest_bill_refreshes([state for _, state in jurisdictions])
+    index_entries.extend(
+        (_absolute_url(f"/sitemaps/{slug}.xml"), format_date(refreshes.get(state)) or None)
+        for slug, state in jurisdictions
+    )
     return index_entries
 
 

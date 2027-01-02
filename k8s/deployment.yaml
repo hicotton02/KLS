@@ -66,7 +66,7 @@ spec:
                 - ALL
       containers:
         - name: web
-          image: registry.skazproconsulting.com/keeping-law-simple/web:20261227-ga4-us-c@sha256:5b4dc3615ad31bf937cdbd50e109708c7ad96d538a6c82fc3546b5b1e0147b38
+          image: registry.skazproconsulting.com/keeping-law-simple/web:20270102-sitemap-a@sha256:c839a4cc43a789a924463deb32df5e6b60c006fcb2a417b6053cccf849b7e544
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8000
